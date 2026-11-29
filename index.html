@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>电路图模拟运行器</title>
+<style>
+:root{--bg:#f4f7fb;--panel:#fff;--line:#dbe4ee;--text:#1c2b3a;--blue:#2563d8;--green:#18a66a;--red:#e05252;--amber:#f0a020}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text)}
+header{padding:16px 22px;background:var(--panel);border-bottom:1px solid var(--line)}header h1{margin:0;font-size:20px}header small{color:#66788a}
+main{display:grid;grid-template-columns:230px 1fr 280px;gap:14px;padding:14px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;box-shadow:0 2px 10px rgba(30,60,90,.08)}
+.component-list{display:grid;gap:8px}.component{display:flex;justify-content:space-between;gap:8px;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:#f8fbff;cursor:grab}.component:active{cursor:grabbing}
+button{border:0;border-radius:10px;padding:9px 12px;background:var(--blue);color:#fff;cursor:pointer}button.secondary{background:#edf3fa;color:var(--text)}button.danger{background:var(--red)}
+#canvas{width:100%;height:620px;background:#fff;border:1px solid var(--line);border-radius:14px}
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.param-row{display:flex;justify-content:space-between;gap:8px;margin:9px 0}.param-row input{width:120px;border:1px solid var(--line);border-radius:8px;padding:7px}
+#status{white-space:pre-line;color:#31465a;line-height:1.6}.badge{display:inline-block;padding:2px 8px;border-radius:999px;background:#e8f1ff;color:var(--blue)}
+@media(max-width:980px){main{grid-template-columns:1fr}#canvas{height:480px}}
+</style>
+</head>
+<body>
+<header><h1>电路图模拟运行器</h1><small>拖拽元件到画布，连接端点后点击“开始仿真”；支持基础直流电路、电阻、电容、电感、LED、灯泡、开关与电表。</small></header>
+<main>
+<section class="panel">
+<div class="tools"><button id="run">开始仿真</button><button id="stop" class="secondary">停止</button><button id="clear" class="danger">清空画布</button></div>
+<div class="component-list" id="components"></div>
+</section>
+<section class="panel">
+<canvas id="canvas"></canvas>
+<div id="status" class="badge">操作：单击元件选中，拖动画布上的元件移动；从端点拖出导线连接其他端点。</div>
+</section>
+<section class="panel">
+<h3>元件参数</h3><div id="params">未选中元件</div>
+<hr>
+<h3>仿真结果</h3><div id="simResult"></div>
+</section>
+</main>
+<script>
+// 元件定义：type 为内部标识，label 为中文名称，defaults 为默认参数。
+const COMPONENTS=[
+ {type:'source',label:'直流电源',defaults:{voltage:12}},
+ {type:'battery',label:'电池',defaults:{voltage:9}},
+ {type:'resistor',label:'电阻',defaults:{resistance:220}},
+ {type:'rheostat',label:'可变电阻',defaults:{resistance:470}},
+ {type:'capacitor',label:'电容',defaults:{capacitance:100}},
+ {type:'inductor',label:'电感',defaults:{inductance:10}},
+ {type:'led',label:'LED',defaults:{}},
+ {type:'bulb',label:'灯泡',defaults:{}},
+ {type:'switch',label:'开关',defaults:{closed:false}},
+ {type:'diode',label:'二极管',defaults:{}},
+ {type:'transistor',label:'三极管',defaults:{}},
+ {type:'buzzer',label:'蜂鸣器',defaults:{}},
+ {type:'ammeter',label:'电流表',defaults:{}},
+ {type:'voltmeter',label:'电压表',defaults:{}},
+ {type:'ground',label:'接地',defaults:{}},
+ {type:'wire',label:'导线',defaults:{}}
+];
+const canvas=document.getElementById('canvas'),ctx=canvas.getContext('2d');
+let W=canvas.width=canvas.clientWidth,H=canvas.height=620;
+let elements=[],wires=[],selected=null,mouse={x:0,y:0},dragging=false,simulating=false,timer=null,dragWireStart=null;
+function defaultParams(type){const c=COMPONENTS.find(x=>x.type===type);return Object.assign({},c.defaults)}
+function addElement(type){const c=COMPONENTS.find(x=>x.type===type);const el={id:'el'+Date.now()+Math.random().toString(16).slice(2),type,label:c.label,x:120+Math.random()*260,y:120+Math.random()*260,params:defaultParams(type),nodes:[]};
+ const n1=el.id+'-n1',n2=el.id+'-n2';el.nodes=[{id:n1},{id:n2}];elements.push(el);selected=el;render();}
+function resize(){W=canvas.width=canvas.clientWidth;render()}window.onresize=resize;
+function portPositions(el){return[{x:el.x-34,y:el.y,node:el.nodes[0]},{x:el.x+34,y:el.y,node:el.nodes[1]}]}
+function drawElement(el){ctx.save();ctx.translate(el.x,el.y);ctx.strokeStyle='#24485f';ctx.lineWidth=2;ctx.fillStyle='#fff';
+ ctx.fillStyle='#1c2b3a';ctx.font='13px system-ui';ctx.fillText(el.label,-34,34);
+ switch(el.type){
+  case 'source':ctx.beginPath();ctx.moveTo(-26,0);ctx.lineTo(-8,0);ctx.moveTo(8,0);ctx.lineTo(26,0);ctx.moveTo(-8,0);ctx.lineTo(0,-13);ctx.lineTo(8,0);ctx.stroke();ctx.fillText('V',-4,-22);break;
+  case 'battery':ctx.beginPath();ctx.moveTo(-20,-12);ctx.lineTo(-20,12);ctx.moveTo(-10,-18);ctx.lineTo(-10,18);ctx.moveTo(10,-18);ctx.lineTo(10,18);ctx.moveTo(20,-12);ctx.lineTo(20,12);ctx.stroke();break;
+  case 'resistor':ctx.beginPath();ctx.moveTo(-26,0);ctx.lineTo(-18,-10);ctx.lineTo(-8,10);ctx.lineTo(2,-10);ctx.lineTo(12,10);ctx.lineTo(26,0);ctx.stroke();break;
+  case 'rheostat':ctx.beginPath();ctx.moveTo(-26,0);ctx.lineTo(-18,-10);ctx.lineTo(-8,10);ctx.lineTo(2,-10);ctx.lineTo(12,10);ctx.lineTo(26,0);ctx.moveTo(-12,-20);ctx.lineTo(18,-4);ctx.stroke();break;
+  case 'capacitor':ctx.beginPath();ctx.moveTo(-26,0);ctx.lineTo(-8,0);ctx.moveTo(-8,-14);ctx.lineTo(-8,14);ctx.moveTo(8,-14);ctx.lineTo(8,14);ctx.moveTo(8,0);ctx.lineTo(26,0);ctx.stroke();break;
+  case 'inductor':ctx.beginPath();for(let i=0;i<3;i++){ctx.moveTo(-26+i*18,0);ctx.arc(-17+i*18,0,9,Math.PI,0)}ctx.stroke();break;
+  case 'led':ctx.beginPath();ctx.moveTo(-20,0);ctx.lineTo(-8,-12);ctx.lineTo(-8,12);ctx.closePath();ctx.stroke();ctx.beginPath();ctx.moveTo(4,-10);ctx.lineTo(14,0);ctx.lineTo(4,10);ctx.stroke();break;
+  case 'bulb':ctx.beginPath();ctx.arc(0,0,18,0,Math.PI*2);ctx.stroke();ctx.beginPath();ctx.moveTo(-10,-10);ctx.lineTo(10,10);ctx.moveTo(10,-10);ctx.lineTo(-10,10);ctx.stroke();break;
+  case 'switch':ctx.beginPath();ctx.moveTo(-24,0);ctx.lineTo(-6,0);ctx.moveTo(-6,0);ctx.lineTo(20,-10);ctx.moveTo(24,0);ctx.lineTo(24,0);ctx.stroke();break;
+  case 'diode':ctx.beginPath();ctx.moveTo(-20,0);ctx.lineTo(-6,-12);ctx.lineTo(-6,12);ctx.closePath();ctx.stroke();ctx.beginPath();ctx.moveTo(8,-12);ctx.lineTo(8,12);ctx.stroke();break;
+  case 'transistor':ctx.beginPath();ctx.arc(0,0,18,0,Math.PI*2);ctx.stroke();ctx.beginPath();ctx.moveTo(-8,-10);ctx.lineTo(-8,10);ctx.moveTo(4,-12);ctx.lineTo(12,0);ctx.moveTo(4,12);ctx.lineTo(12,0);ctx.stroke();break;
+  case 'buzzer':ctx.beginPath();ctx.arc(0,0,18,0,Math.PI*2);ctx.stroke();ctx.beginPath();ctx.arc(0,0,8,0,Math.PI,true);ctx.stroke();break;
+  case 'ammeter':ctx.beginPath();ctx.arc(0,0,18,0,Math.PI*2);ctx.stroke();ctx.fillText('A',-5,5);break;
+  case 'voltmeter':ctx.beginPath();ctx.arc(0,0,18,0,Math.PI*2);ctx.stroke();ctx.fillText('V',-5,5);break;
+  case 'ground':ctx.beginPath();ctx.moveTo(-16,0);ctx.lineTo(16,0);ctx.moveTo(-10,8);ctx.lineTo(10,8);ctx.moveTo(-5,15);ctx.lineTo(5,15);ctx.stroke();break;
+ }
+ if(el===selected){ctx.strokeStyle='#2563d8';ctx.lineWidth=3;ctx.strokeRect(el.x-42,el.y-28,84,64)}
+ ctx.restore();portPositions(el).forEach(p=>{ctx.beginPath();ctx.arc(p.x,p.y,6,0,Math.PI*2);ctx.fillStyle='#2563d8';ctx.fill()});
+}
+function render(){ctx.clearRect(0,0,W,H);wires.forEach(w=>{const a=findPort(w.a),b=findPort(w.b);ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.strokeStyle='#315b73';ctx.lineWidth=2;ctx.stroke()});elements.forEach(drawElement)}
+function findPort(id){for(const el of elements){for(const n of el.nodes){if(n.id===id){const p=portPositions(el);return n===el.nodes[0]?p[0]:p[1]}}}return{x:0,y:0}}
+function hitElement(x,y){return elements.find(el=>Math.hypot(el.x-x,el.y-y)<34)}
+function hitPort(x,y){for(const el of elements){const ports=portPositions(el);for(const p of ports){if(Math.hypot(p.x-x,p.y-y)<10)return p}}return null}
+canvas.onmousedown=e=>{const r=canvas.getBoundingClientRect();mouse={x:e.clientX-r.left,y:e.clientY-r.top};const p=hitPort(mouse.x,mouse.y);if(p){selected=elements.find(el=>el.nodes.includes(p.node));dragWireStart=p;return}const el=hitElement(mouse.x,mouse.y);selected=el;if(el){dragging=true;render();showParams(el)}};
+canvas.onmousemove=e=>{const r=canvas.getBoundingClientRect();mouse={x:e.clientX-r.left,y:e.clientY-r.top};if(dragging&&selected){selected.x=Math.max(30,Math.min(W-30,mouse.x));selected.y=Math.max(30,Math.min(H-30,mouse.y));render()}else if(dragWireStart){render();const a=findPort(dragWireStart.node.id);ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(mouse.x,mouse.y);ctx.strokeStyle='#2563d8';ctx.stroke()}};
+canvas.onmouseup=e=>{if(dragWireStart){const p=hitPort(mouse.x,mouse.y);if(p&&p.node.id!==dragWireStart.node.id){wires.push({a:dragWireStart.node.id,b:p.node.id})}dragWireStart=null;dragging=false;render();showParams(selected)}dragging=false};
+function showParams(el){const box=document.getElementById('params');if(!el){box.textContent='未选中元件';return}let html=`<div class="param-row"><span>${el.label}</span></div>`;Object.entries(el.params).forEach(([k,v])=>{html+=`<div class="param-row"><span>${k}</span><input data-key="${k}" value="${v}"></div>`});box.innerHTML=html;box.querySelectorAll('input').forEach(inp=>inp.oninput=()=>{el.params[inp.dataset.key]=inp.type==='number'?Number(inp.value):inp.value})}
+function simulate(){if(!elements.length){return'画布为空'}const source=elements.find(e=>e.type==='source'||e.type==='battery');if(!source)return'请先放置电源或电池。';
+ const closed=elements.filter(e=>e.type==='switch'?e.params.closed:e.type!=='switch');const hasPath=closed.length>=2;
+ const resistors=elements.filter(e=>e.type==='resistor'||e.type==='rheostat');const totalR=resistors.reduce((s,e)=>s+Number(e.params.resistance||0),1);
+ const current=Math.max(0,(Number(source.params.voltage)||0)/totalR);const loads=elements.filter(e=>['led','bulb','buzzer'].includes(e.type));loads.forEach(l=>{l.active=hasPath&&current>0});
+ const ammeters=elements.filter(e=>e.type==='ammeter'),voltmeters=elements.filter(e=>e.type==='voltmeter');let lines=[`电源电压：${source.params.voltage} V`,`通路元件数：${closed.length}`,`估算总电阻：${totalR} Ω`,`估算电流：${current.toFixed(2)} A`];
+ ammeters.forEach(a=>lines.push(`电流表读数：${current.toFixed(2)} A`));voltmeters.forEach(v=>lines.push(`电压表读数：${source.params.voltage} V`));document.getElementById('simResult').innerText=lines.join('\n');render();loads.forEach(l=>{ctx.fillStyle='rgba(24,166,106,.18)';ctx.fillRect(l.x-38,l.y-26,76,58)})}
+document.getElementById('run').onclick=()=>{simulating=true;simulate();timer=setInterval(simulate,800)};
+document.getElementById('stop').onclick=()=>{simulating=false;clearInterval(timer)};
+document.getElementById('clear').onclick=()=>{elements=[];wires=[];selected=null;document.getElementById('simResult').innerText='';render()};
+function componentList(){const box=document.getElementById('components');COMPONENTS.forEach(c=>{const div=document.createElement('div');div.className='component';div.innerHTML=`<span>${c.label}</span><span class="badge">添加</span>`;div.onclick=()=>addElement(c.type);box.appendChild(div)})}
+componentList();render();
+</script>
+</body>
+</html>
