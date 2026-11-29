@@ -29,13 +29,19 @@ button{border:0;border-radius:12px;padding:10px 12px;background:var(--panel2);co
 .stat{display:grid;grid-template-columns:1fr auto;gap:8px;padding:8px 0;border-bottom:1px dashed rgba(255,255,255,.08);font-size:13px}.stat b{color:var(--cyan)}
 .tag{display:inline-flex;padding:3px 9px;border-radius:999px;background:rgba(56,189,248,.13);color:var(--blue);font-size:11px;margin-left:5px}.badge{color:var(--muted);font-size:11px}.empty{color:var(--muted);font-size:12px;padding:12px 0}
 .zoom-tools{position:absolute;right:12px;top:12px;display:grid;gap:8px}.zoom-tools button{width:36px;height:36px;padding:0;border-radius:11px}
+body.pixel{--bg:#101018;--panel:#1c1c28;--panel2:#262636;--line:#3d3d52;--text:#f2f2e8;--muted:#aaa99a;--blue:#6ee7ff;--cyan:#7cffb2;--green:#7cffb2;--amber:#ffd166;--red:#ff7b8a;--shadow:0 0 0 #000;font-family:"Courier New",monospace}
+body.pixel .panel{border-radius:0;border:2px solid var(--line);box-shadow:6px 6px 0 #000}
+body.pixel button{border-radius:0;border:2px solid var(--line);image-rendering:pixelated}
+body.pixel .component{border-radius:0}
+body.pixel .canvas-wrap{border-radius:0;image-rendering:pixelated}
+body.pixel .hint{border-radius:0}
 @media(max-width:1120px){main{grid-template-columns:1fr;height:auto}.panel{min-height:360px}.canvas-wrap{height:58vh}}
 </style>
 </head>
 <body>
 <header>
   <div><h1>电路模拟器 <span class="tag">Animated DC Lab</span></h1><small>点击元件放入画布；拖动元件移动；导线支持多次点击添加折点、分段横平竖直走线；元件可旋转 90°；双击导线或元件可删除。</small></div>
-  <div class="header-actions"><button id="run" class="primary">开始仿真</button><button id="stop" class="secondary">停止</button><button id="clear" class="danger">清空</button></div>
+  <div class="header-actions"><button id="styleToggle" class="secondary">切换像素风</button><button id="run" class="primary">开始仿真</button><button id="stop" class="secondary">停止</button><button id="clear" class="danger">清空</button></div>
 </header>
 <main>
   <aside class="panel left"><div class="tools"><button id="export" class="secondary">导出 JSON</button><button id="importBtn" class="secondary">导入 JSON</button><input id="importFile" type="file" accept=".json" hidden></div><div class="component-scroll" id="componentList"></div></aside>
@@ -67,7 +73,7 @@ const DEFAULTS={
  bulb:{resistance:5},motor:{resistance:6},buzzer:{},speaker:{},heater:{resistance:20},fan:{},solenoid:{},ammeter:{},voltmeter:{}
 };
 let elements=[],wires=[],selected=null,drag=null,hoverPort=null,mouse={x:0,y:0};
-let simulating=false,simTimer=null,simTime=0,scale=1,pan={x:0,y:0};
+let simulating=false,simTimer=null,simTime=0,scale=1,pan={x:0,y:0},styleMode='vector';
 let results={voltage:0,current:0,totalR:0,activeLoads:[],messages:[]};
 function findDef(type){for(const g of GROUPS)for(const it of g.items)if(it[0]===type)return{type,label:it[1],icon:it[2]};return{type,label:type,icon:'·'}}
 function nextId(prefix){return prefix+Date.now().toString(36)+Math.random().toString(16).slice(2,7)}
@@ -87,7 +93,7 @@ function canvasPoint(e){const r=canvas.getBoundingClientRect();return{x:e.client
 function snapGrid(v){return Math.round(v/10)*10}
 function drawGrid(){const w=canvas.clientWidth,h=canvas.clientHeight;ctx.fillStyle='#0b1220';ctx.fillRect(0,0,w,h);ctx.strokeStyle='rgba(148,163,184,.08)';ctx.lineWidth=1;const step=28*scale;for(let x=(pan.x%step);x<w;x+=step){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);ctx.stroke()}for(let y=(pan.y%step);y<h;y+=step){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke()}}
 function roundedText(text,x,y,color){ctx.fillStyle=color||'#cbd9ef';ctx.font='11px system-ui';ctx.textAlign='center';ctx.fillText(text,x,y)}
-function drawComponent(el){const p=sizeFor(el),cx=el.x,cy=el.y;ctx.save();ctx.translate(cx,cy);ctx.rotate((el.rotation||0)*Math.PI/180);ctx.scale(scale,scale);ctx.strokeStyle=selected===el?'#38bdf8':'#dbeafe';ctx.fillStyle='#dbeafe';ctx.lineWidth=2;ctx.lineCap='round';ctx.lineJoin='round';
+function drawComponent(el){const p=sizeFor(el),cx=el.x,cy=el.y;const pixel=styleMode==='pixel';ctx.save();ctx.translate(cx,cy);ctx.rotate((el.rotation||0)*Math.PI/180);ctx.scale(scale,scale);ctx.strokeStyle=selected===el?'#38bdf8':(pixel?'#f2f2e8':'#dbeafe');ctx.fillStyle=pixel?'#f2f2e8':'#dbeafe';ctx.lineWidth=pixel?3:2;ctx.lineCap=pixel?'butt':'round';ctx.lineJoin=pixel?'miter':'round';
  const on=el.active;
  switch(el.type){
   case 'source':case 'battery':{ctx.beginPath();ctx.moveTo(-34,0);ctx.lineTo(-13,0);ctx.moveTo(13,0);ctx.lineTo(34,0);ctx.moveTo(-13,0);ctx.arc(0,0,13,0,Math.PI*2);ctx.stroke();ctx.fillText(el.type==='source'?'V':'+ −',-10,-20);break}
@@ -119,9 +125,9 @@ function drawComponent(el){const p=sizeFor(el),cx=el.x,cy=el.y;ctx.save();ctx.tr
  el.ports.forEach((p,i)=>{const q=portPos(el,i);ctx.beginPath();ctx.arc(q.x,q.y,hoverPort===p.id?9:6,0,Math.PI*2);ctx.fillStyle=hoverPort===p.id?'#22d3ee':'#38bdf8';ctx.fill();ctx.strokeStyle='#0b1220';ctx.stroke()});
 }
 function wirePath(w,a,b){if(w&&w.points&&w.points.length)return[a.pos,...w.points.map(p=>({x:p.x,y:p.y})),b.pos];const mid=(a.x+b.x)/2;return[{x:a.x,y:a.y},{x:mid,y:a.y},{x:mid,y:b.y},{x:b.x,y:b.y}]}
-function drawWire(w){const a=portById(w.a),b=portById(w.b);if(!a||!b)return;const pts=wirePath(w,a.pos,b.pos);ctx.beginPath();ctx.moveTo(pts[0].x,pts[0].y);for(let i=1;i<pts.length;i++)ctx.lineTo(pts[i].x,pts[i].y);ctx.strokeStyle=selected===w?'#22d3ee':'#7c93b7';ctx.lineWidth=2.2;ctx.stroke();
- pts.forEach((pt,i)=>{if(i>0&&i<pts.length-1){ctx.fillStyle='#7c93b7';ctx.beginPath();ctx.arc(pt.x,pt.y,3,0,Math.PI*2);ctx.fill()}});
- if(simulating&&results.current>0.01){const seg=pts;const t=(simTime%1.2)/1.2;const f=wireFlowPosition(seg,t);ctx.fillStyle='#fbbf24';ctx.beginPath();ctx.arc(f.x,f.y,4,0,Math.PI*2);ctx.fill()}
+function drawWire(w){const a=portById(w.a),b=portById(w.b);if(!a||!b)return;const pixel=styleMode==='pixel';const pts=wirePath(w,a.pos,b.pos);ctx.beginPath();ctx.moveTo(pts[0].x,pts[0].y);for(let i=1;i<pts.length;i++)ctx.lineTo(pts[i].x,pts[i].y);ctx.strokeStyle=selected===w?'#22d3ee':(pixel?'#aaa99a':'#7c93b7');ctx.lineWidth=pixel?3:2.2;ctx.stroke();
+ pts.forEach((pt,i)=>{if(i>0&&i<pts.length-1){ctx.fillStyle=pixel?'#aaa99a':'#7c93b7';ctx.beginPath();ctx.arc(pt.x,pt.y,3,0,Math.PI*2);ctx.fill()}});
+ if(simulating&&results.current>0.01){const seg=pts;const t=(simTime%1.2)/1.2;const f=wireFlowPosition(seg,t);ctx.fillStyle='#fbbf24';if(pixel){const s=6;ctx.fillRect(Math.round(f.x-s/2),Math.round(f.y-s/2),s,s)}else{ctx.beginPath();ctx.arc(f.x,f.y,4,0,Math.PI*2);ctx.fill()}}
 }
 function wireFlowPosition(pts,t){const lengths=[];let total=0;for(let i=0;i<pts.length-1;i++){const l=Math.hypot(pts[i+1].x-pts[i].x,pts[i+1].y-pts[i].y);lengths.push(l);total+=l}let d=Math.max(0,Math.min(1,t))*total;for(let i=0;i<lengths.length;i++){if(d<=lengths[i]){const k=lengths[i]?d/lengths[i]:0;return{x:pts[i].x+(pts[i+1].x-pts[i].x)*k,y:pts[i].y+(pts[i+1].y-pts[i].y)*k}}d-=lengths[i]}return pts[pts.length-1]}
 function draftPoints(){if(!drag||drag.kind!=='wire')return[];const a=portById(drag.start);if(!a)return[];const base=drag.points||[];let end={x:mouse.x,y:mouse.y};const target=hitPort(mouse.x,mouse.y);if(target)end=target.pos;return[a.pos,...base.map(p=>({x:p.x,y:p.y})),end]}
@@ -169,9 +175,10 @@ $('run').onclick=()=>{simulating=true;simulate();clearInterval(simTimer);simTime
 $('stop').onclick=()=>{simulating=false;clearInterval(simTimer);results.messages.push('仿真已停止。');updateResult();render()};
 $('clear').onclick=()=>{elements=[];wires=[];selected=null;simulating=false;clearInterval(simTimer);$('simResult').innerHTML='<div class="empty">画布已清空。</div>';render()};
 $('zoomIn').onclick=()=>{scale=Math.min(1.8,scale*1.15);render()};$('zoomOut').onclick=()=>{scale=Math.max(.65,scale/1.15);render()};$('zoomReset').onclick=()=>{scale=1;pan={x:0,y:0};render()};
+$('styleToggle').onclick=()=>{styleMode=styleMode==='vector'?'pixel':'vector';document.body.classList.toggle('pixel',styleMode==='pixel');$('styleToggle').textContent=styleMode==='pixel'?'切换矢量风':'切换像素风';render()};
 function buildPalette(){const list=$('componentList');GROUPS.forEach(g=>{const div=document.createElement('div');div.className='group';div.innerHTML=`<p class="group-title">${g.title}</p><div class="component-list"></div>`;const grid=div.querySelector('.component-list');g.items.forEach(it=>{const c=document.createElement('div');c.className='component';c.innerHTML=`<span class="icon">${it[2]}</span><span>${it[1]}</span>`;c.onclick=()=>addElement(it[0]);grid.appendChild(c)});list.appendChild(div)})}
-function exportJSON(){const data={elements,wires,scale,pan};data.elements.forEach(el=>el.rotation=el.rotation||0);const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='circuit.json';a.click()}
-$('export').onclick=exportJSON;$('importBtn').onclick=()=>$('importFile').click();$('importFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);elements=d.elements||[];wires=d.wires||[];scale=d.scale||1;pan=d.pan||{x:0,y:0};render();showParams(null)}catch{alert('JSON 文件格式不正确。')}};r.readAsText(f)};
+function exportJSON(){const data={elements,wires,scale,pan,styleMode};data.elements.forEach(el=>el.rotation=el.rotation||0);const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='circuit.json';a.click()}
+$('export').onclick=exportJSON;$('importBtn').onclick=()=>$('importFile').click();$('importFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);elements=d.elements||[];wires=d.wires||[];scale=d.scale||1;pan=d.pan||{x:0,y:0};styleMode=d.styleMode||'vector';document.body.classList.toggle('pixel',styleMode==='pixel');$('styleToggle').textContent=styleMode==='pixel'?'切换矢量风':'切换像素风';render();showParams(null)}catch{alert('JSON 文件格式不正确。')}};r.readAsText(f)};
 buildPalette();resize();showParams(null);updateResult();
 </script>
 </body>
